@@ -17,24 +17,41 @@
 # Repository:  https://github.com/ENGINYRING/Linux-Auto-Update-Script
 # License:     MIT
 #
-# Usage:       ./auto-update.sh [-v|-vv]
-#              -v  : Verbose output to terminal
-#              -vv : Very verbose (detailed logging and terminal output)
+# Usage:       ./auto-update.sh [-v|-vv] [-d|--dry-run]
+#              -v          : Verbose output to terminal
+#              -vv         : Very verbose (detailed logging and terminal output)
+#              -d, --dry-run: Simulation mode, no changes will be made
 #
 # Recommended: Set up as a cron job or systemd timer for regular execution
 #              (see README.md for details)
 #===============================================================================
 
-# Configuration - Change these values
-ADMIN_EMAIL="admin@example.com"
-SMTP_SERVER="smtp.example.com"
-SMTP_PORT="587"
-SMTP_USER="notifications@example.com"
-SMTP_PASS="your_password_here"
+# Configuration
 HOSTNAME=$(hostname)
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
+CONFIG_FILE="/etc/auto-update.conf"
+LOCAL_CONFIG_FILE="$SCRIPT_DIR/auto-update.conf"
+
+if [ -f "$CONFIG_FILE" ]; then
+    source "$CONFIG_FILE"
+elif [ -f "$LOCAL_CONFIG_FILE" ]; then
+    source "$LOCAL_CONFIG_FILE"
+else
+    echo "Error: Configuration file not found." >&2
+    echo "Please create $CONFIG_FILE or $LOCAL_CONFIG_FILE" >&2
+    exit 1
+fi
+
+# Check for required variables
+if [ -z "$ADMIN_EMAIL" ] || [ -z "$SMTP_SERVER" ] || [ -z "$SMTP_PORT" ] || [ -z "$SMTP_USER" ] || [ -z "$SMTP_PASS" ]; then
+    echo "Error: Missing one or more required configuration variables in the configuration file." >&2
+    exit 1
+fi
 
 # Verbosity level (0=normal, 1=verbose, 2=very verbose)
 VERBOSITY=0
+# Dry run mode (false=off, true=on)
+DRY_RUN=false
 
 # Parse command-line arguments
 while (( "$#" )); do
@@ -47,14 +64,18 @@ while (( "$#" )); do
       VERBOSITY=1
       shift
       ;;
+    -d|--dry-run)
+      DRY_RUN=true
+      shift
+      ;;
     -*)
       echo "Error: Unsupported flag $1" >&2
-      echo "Usage: $0 [-v|-vv]" >&2
+      echo "Usage: $0 [-v|-vv] [-d|--dry-run]" >&2
       exit 1
       ;;
     *)
       echo "Error: Unexpected argument $1" >&2
-      echo "Usage: $0 [-v|-vv]" >&2
+      echo "Usage: $0 [-v|-vv] [-d|--dry-run]" >&2
       exit 1
       ;;
   esac
@@ -97,6 +118,13 @@ send_email() {
   local subject="$1"
   local body="$2"
   
+  if [ "$DRY_RUN" = true ]; then
+    log "DRY RUN: Would send email to $ADMIN_EMAIL with subject: $subject"
+    log_verbose "DRY RUN: Email body would be:"
+    log_verbose "$body"
+    return
+  fi
+
   log "Sending email to $ADMIN_EMAIL with subject: $subject"
   
   echo "Subject: $subject
@@ -134,6 +162,9 @@ log_error() {
 
 # Start log
 log "=== Auto-update script started at $(date) ==="
+if [ "$DRY_RUN" = true ]; then
+  log "--- DRY RUN MODE ENABLED ---"
+fi
 log_verbose "Script version: 1.1.0 with verbosity options"
 log_verbose "Verbosity level: $VERBOSITY"
 
@@ -159,25 +190,29 @@ if [ "$PKG_MANAGER" = "apt" ]; then
   # Set environment variables to handle interactive prompts
   export DEBIAN_FRONTEND=noninteractive
   
-  log_verbose "Running: apt update -y"
-  
-  # Capture the output to show in verbose mode
-  if [ $VERBOSITY -ge 1 ]; then
-    APT_UPDATE_OUTPUT=$(apt update -y 2>&1)
-    echo "$APT_UPDATE_OUTPUT"
-    if [ $VERBOSITY -eq 2 ]; then
-      log_verbose "apt update output: $APT_UPDATE_OUTPUT"
-    fi
-    UPDATE_RESULT=$?
+  if [ "$DRY_RUN" = true ]; then
+    log "DRY RUN: Would run 'apt update -y'"
   else
-    # Original behavior if not in verbose mode
-    apt update -y >> "$LOG_FILE" 2>&1
-    UPDATE_RESULT=$?
-  fi
-  
-  if [ $UPDATE_RESULT -ne 0 ]; then
-    log_error "Failed to update package lists (exit code: $UPDATE_RESULT)"
-    exit 1
+    log_verbose "Running: apt update -y"
+
+    # Capture the output to show in verbose mode
+    if [ $VERBOSITY -ge 1 ]; then
+      APT_UPDATE_OUTPUT=$(apt update -y 2>&1)
+      echo "$APT_UPDATE_OUTPUT"
+      if [ $VERBOSITY -eq 2 ]; then
+        log_verbose "apt update output: $APT_UPDATE_OUTPUT"
+      fi
+      UPDATE_RESULT=$?
+    else
+      # Original behavior if not in verbose mode
+      apt update -y >> "$LOG_FILE" 2>&1
+      UPDATE_RESULT=$?
+    fi
+
+    if [ $UPDATE_RESULT -ne 0 ]; then
+      log_error "Failed to update package lists (exit code: $UPDATE_RESULT)"
+      exit 1
+    fi
   fi
   
   # Check for packages that would be removed or held back
@@ -233,65 +268,80 @@ if [ "$PKG_MANAGER" = "apt" ]; then
     else
       # No packages would be removed with dist-upgrade, so we can proceed to fully upgrade all packages
       log "dist-upgrade would not remove packages. Proceeding with dist-upgrade."
-      log_verbose "Running: apt dist-upgrade -y -o Dpkg::Options::=\"--force-confold\""
       
-      # Set options to always keep existing config files
-      # --force-confold: always keep the old config files
-      if [ $VERBOSITY -ge 1 ]; then
-        APT_DISTUPGRADE_OUTPUT=$(apt dist-upgrade -y -o Dpkg::Options::="--force-confold" 2>&1)
-        echo "$APT_DISTUPGRADE_OUTPUT"
-        if [ $VERBOSITY -eq 2 ]; then
-          log_verbose "apt dist-upgrade output: $APT_DISTUPGRADE_OUTPUT"
+      if [ "$DRY_RUN" = true ]; then
+        log "DRY RUN: Would run 'apt dist-upgrade -y -o Dpkg::Options::=\"--force-confold\"'"
+      else
+        log_verbose "Running: apt dist-upgrade -y -o Dpkg::Options::=\"--force-confold\""
+
+        # Set options to always keep existing config files
+        # --force-confold: always keep the old config files
+        if [ $VERBOSITY -ge 1 ]; then
+          APT_DISTUPGRADE_OUTPUT=$(apt dist-upgrade -y -o Dpkg::Options::="--force-confold" 2>&1)
+          echo "$APT_DISTUPGRADE_OUTPUT"
+          if [ $VERBOSITY -eq 2 ]; then
+            log_verbose "apt dist-upgrade output: $APT_DISTUPGRADE_OUTPUT"
+          fi
+          UPGRADE_RESULT=$?
+        else
+          apt dist-upgrade -y -o Dpkg::Options::="--force-confold" >> "$LOG_FILE" 2>&1
+          UPGRADE_RESULT=$?
         fi
-        UPGRADE_RESULT=$?
-      else
-        apt dist-upgrade -y -o Dpkg::Options::="--force-confold" >> "$LOG_FILE" 2>&1
-        UPGRADE_RESULT=$?
-      fi
-      
-      if [ $UPGRADE_RESULT -eq 0 ]; then
-        log "dist-upgrade completed successfully"
-      else
-        log_error "dist-upgrade failed with exit code $UPGRADE_RESULT"
+
+        if [ $UPGRADE_RESULT -eq 0 ]; then
+          log "dist-upgrade completed successfully"
+        else
+          log_error "dist-upgrade failed with exit code $UPGRADE_RESULT"
+        fi
       fi
     fi
   else
     log "No packages would be removed. Proceeding with automatic upgrade."
-    log_verbose "Running: apt upgrade -y -o Dpkg::Options::=\"--force-confold\""
-    
-    if [ $VERBOSITY -ge 1 ]; then
-      APT_UPGRADE_OUTPUT=$(apt upgrade -y -o Dpkg::Options::="--force-confold" 2>&1)
-      echo "$APT_UPGRADE_OUTPUT"
-      if [ $VERBOSITY -eq 2 ]; then
-        log_verbose "apt upgrade output: $APT_UPGRADE_OUTPUT"
+
+    if [ "$DRY_RUN" = true ]; then
+      log "DRY RUN: Would run 'apt upgrade -y -o Dpkg::Options::=\"--force-confold\"'"
+    else
+      log_verbose "Running: apt upgrade -y -o Dpkg::Options::=\"--force-confold\""
+
+      if [ $VERBOSITY -ge 1 ]; then
+        APT_UPGRADE_OUTPUT=$(apt upgrade -y -o Dpkg::Options::="--force-confold" 2>&1)
+        echo "$APT_UPGRADE_OUTPUT"
+        if [ $VERBOSITY -eq 2 ]; then
+          log_verbose "apt upgrade output: $APT_UPGRADE_OUTPUT"
+        fi
+        UPGRADE_RESULT=$?
+      else
+        apt upgrade -y -o Dpkg::Options::="--force-confold" >> "$LOG_FILE" 2>&1
+        UPGRADE_RESULT=$?
       fi
-      UPGRADE_RESULT=$?
-    else
-      apt upgrade -y -o Dpkg::Options::="--force-confold" >> "$LOG_FILE" 2>&1
-      UPGRADE_RESULT=$?
-    fi
-    
-    if [ $UPGRADE_RESULT -eq 0 ]; then
-      log "Upgrade completed successfully"
-    else
-      log_error "Upgrade failed with exit code $UPGRADE_RESULT"
+      
+      if [ $UPGRADE_RESULT -eq 0 ]; then
+        log "Upgrade completed successfully"
+      else
+        log_error "Upgrade failed with exit code $UPGRADE_RESULT"
+      fi
     fi
   fi
 
 elif [ "$PKG_MANAGER" = "yum" ] || [ "$PKG_MANAGER" = "dnf" ]; then
   # Both yum and dnf have similar interfaces
-  log_verbose "Running: $PKG_MANAGER check-update"
-  
-  if [ $VERBOSITY -ge 1 ]; then
-    CHECK_UPDATE_OUTPUT=$($PKG_MANAGER check-update 2>&1)
-    echo "$CHECK_UPDATE_OUTPUT"
-    if [ $VERBOSITY -eq 2 ]; then
-      log_verbose "$PKG_MANAGER check-update output: $CHECK_UPDATE_OUTPUT"
-    fi
-    CHECK_UPDATE_RESULT=$?
+  if [ "$DRY_RUN" = true ]; then
+    log "DRY RUN: Would run '$PKG_MANAGER check-update'"
+    CHECK_UPDATE_RESULT=100 # Assume updates are available in dry run
   else
-    $PKG_MANAGER check-update >> "$LOG_FILE" 2>&1
-    CHECK_UPDATE_RESULT=$?
+    log_verbose "Running: $PKG_MANAGER check-update"
+    
+    if [ $VERBOSITY -ge 1 ]; then
+      CHECK_UPDATE_OUTPUT=$($PKG_MANAGER check-update 2>&1)
+      echo "$CHECK_UPDATE_OUTPUT"
+      if [ $VERBOSITY -eq 2 ]; then
+        log_verbose "$PKG_MANAGER check-update output: $CHECK_UPDATE_OUTPUT"
+      fi
+      CHECK_UPDATE_RESULT=$?
+    else
+      $PKG_MANAGER check-update >> "$LOG_FILE" 2>&1
+      CHECK_UPDATE_RESULT=$?
+    fi
   fi
   
   # yum/dnf check-update returns 100 when updates are available, 0 when no updates are available
@@ -333,24 +383,29 @@ elif [ "$PKG_MANAGER" = "yum" ] || [ "$PKG_MANAGER" = "dnf" ]; then
     send_email "[$HOSTNAME] Manual intervention required for system update" "The system update on $HOSTNAME requires manual intervention because packages would be removed or there are conflicts.\n\nDetails:\n$UPGRADE_SIMULATION"
   else
     log "No packages would be removed. Proceeding with automatic upgrade."
-    log_verbose "Running: $PKG_MANAGER upgrade -y"
     
-    if [ $VERBOSITY -ge 1 ]; then
-      UPGRADE_OUTPUT=$($PKG_MANAGER upgrade -y 2>&1)
-      echo "$UPGRADE_OUTPUT"
-      if [ $VERBOSITY -eq 2 ]; then
-        log_verbose "$PKG_MANAGER upgrade output: $UPGRADE_OUTPUT"
+    if [ "$DRY_RUN" = true ]; then
+      log "DRY RUN: Would run '$PKG_MANAGER upgrade -y'"
+    else
+      log_verbose "Running: $PKG_MANAGER upgrade -y"
+
+      if [ $VERBOSITY -ge 1 ]; then
+        UPGRADE_OUTPUT=$($PKG_MANAGER upgrade -y 2>&1)
+        echo "$UPGRADE_OUTPUT"
+        if [ $VERBOSITY -eq 2 ]; then
+          log_verbose "$PKG_MANAGER upgrade output: $UPGRADE_OUTPUT"
+        fi
+        UPGRADE_RESULT=$?
+      else
+        $PKG_MANAGER upgrade -y >> "$LOG_FILE" 2>&1
+        UPGRADE_RESULT=$?
       fi
-      UPGRADE_RESULT=$?
-    else
-      $PKG_MANAGER upgrade -y >> "$LOG_FILE" 2>&1
-      UPGRADE_RESULT=$?
-    fi
-    
-    if [ $UPGRADE_RESULT -eq 0 ]; then
-      log "Upgrade completed successfully"
-    else
-      log_error "Upgrade failed with exit code $UPGRADE_RESULT"
+
+      if [ $UPGRADE_RESULT -eq 0 ]; then
+        log "Upgrade completed successfully"
+      else
+        log_error "Upgrade failed with exit code $UPGRADE_RESULT"
+      fi
     fi
   fi
 fi

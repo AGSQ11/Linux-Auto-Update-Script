@@ -1,0 +1,13 @@
+# Example configuration for the auto-update script.
+#
+# Copy this file to /etc/auto-update.conf or to the same directory as the script
+# and edit the values below.
+
+# Email address for notifications
+ADMIN_EMAIL="admin@example.com"
+
+# SMTP server settings for sending email
+SMTP_SERVER="smtp.example.com"
+SMTP_PORT="587"
+SMTP_USER="notifications@example.com"
+SMTP_PASS="your_password_here"

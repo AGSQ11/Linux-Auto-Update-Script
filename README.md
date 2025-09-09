@@ -29,39 +29,35 @@ A robust BASH script that automates system updates on Linux servers while intell
 
 ## Installation
 
-1. **Download the script**:
-
+1. **Clone the repository**:
+This is the recommended method as it includes the configuration file template.
 ```bash
-curl -O https://raw.githubusercontent.com/ENGINYRING/Linux-Auto-Update-Script/main/auto-update.sh
+git clone https://github.com/ENGINYRING/Linux-Auto-Update-Script.git
+cd Linux-Auto-Update-Script
 ```
 
-2. **Make it executable**:
-
+2. **Make the script executable**:
 ```bash
 chmod +x auto-update.sh
 ```
 
 3. **Move to system path**:
-
 ```bash
 sudo mv auto-update.sh /usr/local/bin/auto-update.sh
 ```
 
-4. **Edit the configuration**:
-
+4. **Create the configuration file**:
+Copy the example configuration file to `/etc/`.
 ```bash
-sudo nano /usr/local/bin/auto-update.sh
+sudo cp auto-update.conf.example /etc/auto-update.conf
 ```
+*The script will also look for `auto-update.conf` in its own directory.*
 
-Update the email configuration variables at the top of the script:
-
+5. **Edit the configuration**:
 ```bash
-ADMIN_EMAIL="admin@example.com"
-SMTP_SERVER="smtp.example.com"
-SMTP_PORT="587"
-SMTP_USER="notifications@example.com"
-SMTP_PASS="your_password_here"
+sudo nano /etc/auto-update.conf
 ```
+Update the configuration variables as needed.
 
 ## Usage
 
@@ -87,6 +83,14 @@ Use the `-vv` flag for maximum verbosity (detailed terminal output and enhanced 
 
 ```bash
 sudo /usr/local/bin/auto-update.sh -vv
+```
+
+### Dry Run Mode
+
+Use the `-d` or `--dry-run` flag to simulate the script's actions without making any changes to the system:
+
+```bash
+sudo /usr/local/bin/auto-update.sh --dry-run
 ```
 
 ## Setting Up Automated Runs
@@ -186,9 +190,13 @@ Verbosity modes help with:
 - Testing before setting up automated runs
 - Observing exactly what the script is doing in real-time
 
-## Configuration Options
+## Configuration
 
-The script has several configurable parameters at the top:
+Configuration is handled via a configuration file. The script looks for this file in two locations, in order of precedence:
+1. `/etc/auto-update.conf`
+2. `auto-update.conf` (in the same directory as the script)
+
+An example configuration file, `auto-update.conf.example`, is included in the repository.
 
 | Parameter | Description |
 |-----------|-------------|
@@ -197,7 +205,8 @@ The script has several configurable parameters at the top:
 | `SMTP_PORT` | SMTP port (usually 25, 465, or 587) |
 | `SMTP_USER` | Username for SMTP authentication |
 | `SMTP_PASS` | Password for SMTP authentication |
-| `LOG_FILE` | Path to the log file (default: `/var/log/auto-update.log`) |
+
+The `LOG_FILE` is currently hardcoded to `/var/log/auto-update.log`.
 
 ## Log File
 
@@ -238,11 +247,12 @@ When manual intervention is required, an email is sent with:
 
 ## Security Considerations
 
-- The script contains SMTP credentials in plaintext
-- For improved security:
-  - Restrict file permissions: `chmod 700 /usr/local/bin/auto-update.sh`
-  - Consider using an external credentials file with restricted permissions
-  - Use environment variables instead of hardcoded credentials
+- The configuration file contains SMTP credentials in plaintext.
+- It is critical to secure the configuration file by setting strict permissions:
+  ```bash
+  sudo chmod 600 /etc/auto-update.conf
+  ```
+- This ensures that only the root user can read the file.
 
 ## License
 
